@@ -1,23 +1,15 @@
-#!/usr/bin/python
-# Copyright 2018, Sourcepole AG
-# All rights reserved.
-#
-# This source code is licensed under the BSD-style license found in the
-# LICENSE file in the root directory of this source tree.
-
-from flask import Flask, g, abort, request, make_response
-from flask_restx import Resource, reqparse, fields
-from itertools import accumulate
-from osgeo import gdal
-from osgeo import osr
 import math
 import os
 import re
 import struct
+from itertools import accumulate
+
+from flask import Flask, abort, g, make_response
+from flask_restx import Resource, fields, reqparse
+from osgeo import gdal, osr
 from qwc_services_core.api import Api, CaseInsensitiveArgument
-from qwc_services_core.tenant_handler import (
-    TenantHandler, TenantPrefixMiddleware, TenantSessionInterface)
 from qwc_services_core.runtime_config import RuntimeConfig
+from qwc_services_core.tenant_handler import TenantHandler, TenantPrefixMiddleware, TenantSessionInterface
 
 app = Flask(__name__)
 api = Api(app, version='1.0', title='Elevation API',
@@ -109,10 +101,21 @@ def sample_elevation(dataset, pos, crsTransform):
     pRaster = crsTransform.TransformPoint(pos[0], pos[1])
 
     # Geographic coordinates to pixel coordinates
-    col = ( -gtrans[0] * gtrans[5] + gtrans[2] * gtrans[3] - gtrans[2] * pRaster[1] + gtrans[5] * pRaster[0] ) / ( gtrans[1] * gtrans[5] - gtrans[2] * gtrans[4] )
-    row = ( -gtrans[0] * gtrans[4] + gtrans[1] * gtrans[3] - gtrans[1] * pRaster[1] + gtrans[4] * pRaster[0] ) / ( gtrans[2] * gtrans[4] - gtrans[1] * gtrans[5] )
+    col = (
+        -gtrans[0] * gtrans[5] + gtrans[2] * gtrans[3] - gtrans[2] * pRaster[1] + gtrans[5] * pRaster[0]
+    ) / (
+        gtrans[1] * gtrans[5] - gtrans[2] * gtrans[4]
+    )
+    row = (
+        -gtrans[0] * gtrans[4] + gtrans[1] * gtrans[3] - gtrans[1] * pRaster[1] + gtrans[4] * pRaster[0]
+    ) / (
+        gtrans[2] * gtrans[4] - gtrans[1] * gtrans[5]
+    )
 
-    if math.floor(col) > 0 and math.floor(col) < dataset["raster"].RasterXSize - 1 and math.floor(row) > 0 and math.floor(row) < dataset["raster"].RasterYSize - 1:
+    if (
+        math.floor(col) > 0 and math.floor(col) < dataset["raster"].RasterXSize - 1 and
+        math.floor(row) > 0 and math.floor(row) < dataset["raster"].RasterYSize - 1
+    ):
         data = dataset["band"].ReadRaster(math.floor(col), math.floor(row), 2, 2, 2, 2, gdal.GDT_Float64)
     else:
         data = None
@@ -120,10 +123,10 @@ def sample_elevation(dataset, pos, crsTransform):
     if not data or len(data) != 32:
         return 0
     else:
-        values = struct.unpack('d' * 4, data)
-        kRow = row - math.floor( row );
-        kCol = col - math.floor( col );
-        value = ( values[0] * ( 1. - kCol ) + values[1] * kCol ) * ( 1. - kRow ) + ( values[2] * ( 1. - kCol ) + values[3] * kCol ) * ( kRow )
+        vals = struct.unpack('d' * 4, data)
+        kRow = row - math.floor(row)
+        kCol = col - math.floor(col)
+        value = (vals[0] * (1. - kCol) + vals[1] * kCol) * (1. - kRow) + (vals[2] * (1. - kCol) + vals[3] * kCol) * (kRow)
 
         if value != dataset["noDataValue"]:
             return value * dataset["unitsToMeters"]
@@ -142,7 +145,7 @@ getelevation_parser.add_argument(
 )
 
 @api.route('/getelevation')
-class ObjInfo(Resource):
+class GetElevation(Resource):
     @api.doc('getelevation')
     @api.expect(getelevation_parser)
     @api.response(200, """Returns the elevation, in meters, as follows:
@@ -156,11 +159,11 @@ class ObjInfo(Resource):
         try:
             pos = args['pos'].split(',')
             pos = [float(pos[0]), float(pos[1])]
-        except:
+        except Exception:
             return {"error": "Invalid position specified"}, 400
         try:
             epsg = int(re.match(r'epsg:(\d+)', args['crs'], re.IGNORECASE).group(1))
-        except:
+        except Exception:
             return {"error": "Invalid projection specified"}, 400
 
         inputSpatialRef = osr.SpatialReference()
@@ -186,11 +189,13 @@ class ObjInfo(Resource):
 
 getheightprofile_model = api.model('Height profile query', {
     'coordinates': fields.List(
-        fields.List(fields.Float), required=True, description="List of coordinates as `[[x1, y1], [x2, y2], ...]`",
+        fields.List(fields.Float), required=True,
+        description="List of coordinates as `[[x1, y1], [x2, y2], ...]`",
         example='[[x1, y1], [x2, y2], ...]'
     ),
     'distances': fields.List(
-        fields.Float, required=True, description="List of distances between coordinates, as `[<dist_x1_x2>, <dist_x2_x3>, ...]`",
+        fields.Float, required=True,
+        description="List of distances between coordinates, as `[<dist_x1_x2>, <dist_x2_x3>, ...]`",
         example='[<dist_x1_x2>, <dist_x2_x3>, ...]'
     ),
     'projection': fields.String(required=True, description="CRS of coordinates, as `EPSG:<srid>`", example='EPSG:<srid>'),
@@ -198,13 +203,15 @@ getheightprofile_model = api.model('Height profile query', {
 })
 
 @api.route("/getheightprofile")
-class ObjInfo(Resource):
+class GetHeightProfile(Resource):
     @api.doc('getheightprofile')
     @api.expect(getheightprofile_model)
-    @api.response(200, """Returns elevations, in meters, as follows:
-- `{ "elevations": [<float>, <float>, ...] }` when a single dataset is configured
-- `{ "elevation_list": [ { "dataset": <string>, "elevations": [<float>, <float>, ...] }, ... ] }` if multiple datasets are configured
-""")
+    @api.response(
+        200,
+        'Returns elevations, in meters, as follows:\n' +
+        '- Signle dataset: `{"elevations": [<float>, <float>, ...]}`\n' +
+        '- Multiple datasets: `{"elevation_list": [{"dataset": <string>, "elevations": [<float>, <float>, ...]}, ...]}`'
+    )
     def post(self):
         """ Query elevations for a list of coordinates """
         datasets = get_datasets(tenant_handler.tenant())
@@ -218,12 +225,12 @@ class ObjInfo(Resource):
 
         try:
             epsg = int(re.match(r'epsg:(\d+)', data["projection"], re.IGNORECASE).group(1))
-        except:
+        except Exception:
             return {"error": "Invalid projection specified"}, 400
 
         try:
             numSamples = int(data["samples"])
-        except:
+        except Exception:
             return {"error": "Invalid sample count specified"}, 400
 
         inputSpatialRef = osr.SpatialReference()
@@ -245,7 +252,7 @@ class ObjInfo(Resource):
             cumDistances = list(accumulate(data["distances"]))
             cumDistances.insert(0, 0)
             totDistance = sum(data["distances"])
-            for s in range(0, numSamples):
+            for _s in range(numSamples):
                 while i + 2 < len(cumDistances) and x > cumDistances[i + 1]:
                     i += 1
                     p1 = data["coordinates"][i]
