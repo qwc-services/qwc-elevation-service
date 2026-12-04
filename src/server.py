@@ -1,10 +1,11 @@
+import json
 import math
 import os
 import re
 import struct
 from itertools import accumulate
 
-from flask import Flask, abort, g, make_response
+from flask import Flask, abort, g, jsonify, make_response, request
 from flask_restx import Resource, fields, reqparse
 from osgeo import gdal, osr
 from qwc_services_core.api import Api, CaseInsensitiveArgument
@@ -67,11 +68,11 @@ def load_single_dataset(dataset_filename):
 
 
 def load_datasets(tenant):
-    config_handler = RuntimeConfig("elevation", app.logger)
+    config_handler = RuntimeConfig("elevation", app.logger, 'qwc-elevation-service.json')
     config = config_handler.tenant_config(tenant)
 
     single_dataset = config.get('elevation_dataset')
-    datasets_config = config.get('elevation_datasets', [])
+    datasets_config = config.get('elevation_datasets')
 
     if (
         (not datasets_config or not isinstance(datasets_config, list) or len(datasets_config) == 0)
@@ -282,6 +283,32 @@ class GetHeightProfile(Resource):
 
         return {"elevations_list": datasets_elevations}
 
+""" service info endpoint """
+@api.route("/service_info")
+class ServiceInfo(Resource):
+    def get(self):
+        return jsonify({
+            "name": "elevation"
+        })
+
+""" schema endpoint """
+@api.route("/schema.json")
+class ConfigSchema(Resource):
+    def get(self):
+        with open(RuntimeConfig.schema_path('qwc-elevation-service.json')) as fh:
+            return jsonify(json.load(fh))
+
+""" config validation endpoint """
+@api.route("/validate_config")
+class ValidateConfig(Resource):
+    @api.expect((fields.Raw(), "JSON service config"))
+    def post(self):
+        handler = RuntimeConfig("elevation", app.logger, 'qwc-elevation-service.json')
+        config = request.get_json()
+        if config is None:
+            return jsonify({"errors": "Invalid or missing JSON payload"}), 400
+
+        return jsonify(handler.validate(config))
 
 """ readyness probe endpoint """
 @app.route("/ready", methods=['GET'])

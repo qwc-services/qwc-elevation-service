@@ -17,5 +17,6 @@ RUN \
     uv cache clean
 
 COPY src /srv/qwc_service/
+COPY schemas /srv/qwc_service/schemas/
 
 ENV SERVICE_MOUNTPOINT=/elevation
